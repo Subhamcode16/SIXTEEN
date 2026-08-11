@@ -147,6 +147,26 @@ async def answer_with_llm(prompt: str, client: GroqClient | None = None) -> LLMR
     )
 
 
+AMPLIFIER_PROMPT = """You are an AI dictation amplifier. The user is speaking their thoughts aloud in plain, raw English.
+Your job is to convert their spoken ideas, commands, or thoughts into a highly structured, well-organized, and professional prompt or code snippet.
+Improve vocabulary, structure, formatting, and formatting conventions (like markdown lists or code blocks) if appropriate.
+Output ONLY the final polished text or code. Do NOT add any introductory explanation, conversational remarks (like 'Here is the polished prompt:'), or wrapper comments. 
+Just output the raw polished content directly so it can be typed immediately at the cursor."""
+
+
+async def amplify_prompt(text: str, client: GroqClient | None = None) -> LLMResult:
+    """Amplify spoken thoughts into a polished prompt using Groq."""
+    client = client or GroqClient(model=DEFAULT_MODEL)
+    return await client.chat(
+        [
+            {"role": "system", "content": AMPLIFIER_PROMPT},
+            {"role": "user", "content": text},
+        ],
+        max_tokens=600,
+        temperature=0.3,
+    )
+
+
 async def answer_with_vision(prompt: str, base64_image: str) -> LLMResult:
     """Send a vision prompt to Groq."""
     client = GroqClient(model="llama-3.2-90b-vision-preview")

@@ -14,7 +14,7 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
 try:
-    from brain.groq_client import answer_with_llm, classify_with_llm, parse_classifier_json
+    from brain.groq_client import answer_with_llm, classify_with_llm, parse_classifier_json, amplify_prompt
     from brain.prompt_builder import build_prompt
     from core.config import get_config
     from core.database import close_db, init_db
@@ -28,8 +28,10 @@ try:
     from core.agent_core import execute_with_verification
     from core.cursor_tracker import cursor_tracker
     import core.whatsapp_gateway as whatsapp_gateway
+    from core.state_manager import SystemMode, get_current_mode, set_mode
+    from tools.dictation_tools import paste_text_to_cursor
 except ImportError:
-    from julie.brain.groq_client import answer_with_llm, classify_with_llm, parse_classifier_json
+    from julie.brain.groq_client import answer_with_llm, classify_with_llm, parse_classifier_json, amplify_prompt
     from julie.brain.prompt_builder import build_prompt
     from julie.core.config import get_config
     from julie.core.database import close_db, init_db
@@ -43,6 +45,8 @@ except ImportError:
     from julie.core.agent_core import execute_with_verification
     from julie.core.cursor_tracker import cursor_tracker
     import julie.core.whatsapp_gateway as whatsapp_gateway
+    from julie.core.state_manager import SystemMode, get_current_mode, set_mode
+    from julie.tools.dictation_tools import paste_text_to_cursor
 
 
 app = FastAPI(title="Julie Core", version="1.0.0")
@@ -306,12 +310,15 @@ async def websocket_endpoint(websocket: WebSocket):
                 
                 response = await handle_user_input(payload, msg_id)
                 
-                if payload.get("source") == "voice" and response.get("response"):
+                is_dictate_mode = (get_current_mode() == SystemMode.DICTATE)
+
+                if payload.get("source") == "voice" and response.get("response") and not is_dictate_mode:
                     import julie.voice.speaker as speaker
                     speaker.speak(response["response"])
                     
                 # After response is ready, broadcast SPEAKING then back to IDLE
-                await broadcast_state("SPEAKING")
+                if not is_dictate_mode:
+                    await broadcast_state("SPEAKING")
             elif msg_type == "CONFIRM_ACTION":
                 response = await handle_confirmation(payload)
             elif msg_type in {"HEALTH_CHECK", "HEARTBEAT"}:
@@ -329,9 +336,13 @@ async def websocket_endpoint(websocket: WebSocket):
             )
             # Add a realistic visual delay for the "SPEAKING" animation to play properly
             if msg_type in {"USER_INPUT_TEXT", "USER_INPUT_VOICE"}:
-                await asyncio.sleep(3)
-                # Return to IDLE after reply is dispatched and animation plays
-                await broadcast_state("IDLE")
+                if not is_dictate_mode:
+                    await asyncio.sleep(3)
+                    # Return to IDLE after reply is dispatched and animation plays
+                    await broadcast_state("IDLE")
+                else:
+                    # Return to IDLE immediately so voice can keep dictating
+                    await broadcast_state("IDLE")
 
     except WebSocketDisconnect:
         active_connections.remove(websocket)
@@ -383,6 +394,88 @@ async def handle_user_input(payload: dict, msg_id: str) -> dict:
         return {"success": False, "error": "Empty input"}
 
     logger.info(f"Input from {source}: {text}")
+
+    text_lower = text.lower().strip()
+    is_exit_dictate = any(phrase in text_lower for phrase in ["exit dictate mode", "switch off dictate mode", "disable dictate mode", "turn off dictate mode", "stop dictate mode", "stop dictating"])
+    is_enter_dictate = any(phrase in text_lower for phrase in ["enter dictate mode", "switch on dictate mode", "enable dictate mode", "turn on dictate mode", "start dictate mode", "start dictating"])
+    
+    current_mode = get_current_mode()
+    
+    if current_mode == SystemMode.DICTATE and is_exit_dictate:
+        set_mode("normal")
+        response_text = "I've turned off dictate mode."
+        try:
+            if db:
+                await save_conversation_turn(db, session_id=session_id, role="user", content=text, intent_type="system_action")
+                await save_conversation_turn(db, session_id=session_id, role="julie", content=response_text, intent_type="system_action")
+        except Exception:
+            pass
+        return {
+            "success": True,
+            "response": response_text,
+            "intent": "system_action",
+            "zone": "green",
+            "params": {},
+            "detail": {"success": True}
+        }
+        
+    if is_enter_dictate:
+        set_mode("dictate")
+        response_text = "Dictate mode enabled. Speak in plain English, and I will amplify and type it out at your cursor."
+        try:
+            if db:
+                await save_conversation_turn(db, session_id=session_id, role="user", content=text, intent_type="system_action")
+                await save_conversation_turn(db, session_id=session_id, role="julie", content=response_text, intent_type="system_action")
+        except Exception:
+            pass
+        return {
+            "success": True,
+            "response": response_text,
+            "intent": "system_action",
+            "zone": "green",
+            "params": {},
+            "detail": {"success": True}
+        }
+        
+    if current_mode == SystemMode.DICTATE:
+        logger.info(f"Dictation Mode: Amplifying prompt: '{text}'...")
+        try:
+            if db:
+                await save_conversation_turn(db, session_id=session_id, role="user", content=text, intent_type="dictate")
+        except Exception:
+            pass
+            
+        llm_result = await amplify_prompt(text)
+        if not llm_result.success:
+            logger.error(f"Prompt Amplifier failed: {llm_result.error}")
+            return {
+                "success": False,
+                "response": "Failed to amplify text.",
+                "intent": "contextual_action",
+                "zone": "green",
+                "params": {},
+                "detail": {"success": False, "error": llm_result.error}
+            }
+            
+        amplified_text = llm_result.content.strip()
+        logger.success(f"Amplified to: '{amplified_text}'")
+        
+        paste_success = await paste_text_to_cursor(amplified_text)
+        
+        try:
+            if db:
+                await save_conversation_turn(db, session_id=session_id, role="julie", content=amplified_text, intent_type="dictate")
+        except Exception:
+            pass
+            
+        return {
+            "success": paste_success,
+            "response": "",  # Empty response so it remains silent
+            "intent": "contextual_action",
+            "zone": "green",
+            "params": {"text": amplified_text},
+            "detail": {"success": paste_success, "response": amplified_text}
+        }
 
     classified = await classify_user_input(text)
     logger.info(f"Intent: {classified.intent_type.value} (confidence: {classified.confidence:.2f})")

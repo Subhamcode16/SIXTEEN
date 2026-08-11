@@ -8,6 +8,7 @@ class SystemMode(Enum):
     ENGINEERING = "engineering"
     RESEARCH = "research"
     CREATOR = "creator"
+    DICTATE = "dictate"
 
 _current_mode = SystemMode.NORMAL
 
