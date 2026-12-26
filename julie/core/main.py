@@ -369,7 +369,7 @@ async def handle_confirmation(payload: dict) -> dict:
     if age_seconds > CONFIRMATION_TIMEOUT_SECONDS:
         return {"success": False, "response": "Confirmation timed out", "action_id": action_id}
 
-    exec_result = await execute_with_verification(pending["classified"], db=db)
+    exec_result = await execute_with_verification(pending["classified"], db=db, confirmed=True)
     response_text = format_execution_response(exec_result)
     try:
         await save_conversation_turn(
@@ -509,10 +509,7 @@ async def handle_user_input(payload: dict, msg_id: str) -> dict:
     logger.info(f"Security zone: {zone.value} | {describe_zone(zone)}")
 
     if zone == SecurityZone.RED:
-        response_text = (
-            f"I can't do that. {action_name} touches protected system areas. "
-            f"Say 'julie unlock {action_name} for this session' to proceed."
-        )
+        response_text = f"I can't do that. {action_name} is blocked because it touches protected system areas."
         return {
             "success": False,
             "response": response_text,
