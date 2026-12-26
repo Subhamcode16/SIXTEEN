@@ -32,7 +32,9 @@ async def execute_with_verification(intent: ClassifiedIntent, db=None, *, confir
         
     # 3. Verify
     # We only verify browser or UI actions
-    if intent.intent_type.value in ["browser_action", "system_action"]:
+    if intent.intent_type.value == "browser_action" or (
+        intent.intent_type.value == "system_action" and intent.params.get("action") == "open"
+    ):
         logger.info("Agent Core: Verifying execution via Screen Vision...")
         action_desc = f"Action: {intent.intent_type.value} with params {intent.params}"
         
