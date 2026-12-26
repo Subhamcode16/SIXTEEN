@@ -1,18 +1,19 @@
 """Agent Execution Core with Plan -> Execute -> Verify loop."""
 
 import asyncio
-from typing import Dict, Any, List
-from core.router import ClassifiedIntent
-from core.tool_executor import execute_intent
-from tools.screen_tools import verify_action
-from tools.accessibility_tools import get_element_under_cursor
-from tools.browser_tools import get_browser_context
-from brain.groq_client import answer_with_vision
-from core.cursor_tracker import cursor_tracker
-import pyautogui
-import json
+from typing import Dict, Any
+from loguru import logger
 
-async def execute_with_verification(intent: ClassifiedIntent, db=None) -> Dict[str, Any]:
+try:
+    from core.router import ClassifiedIntent
+    from core.tool_executor import execute_intent
+    from tools.screen_tools import verify_action
+except ImportError:
+    from julie.core.router import ClassifiedIntent
+    from julie.core.tool_executor import execute_intent
+    from julie.tools.screen_tools import verify_action
+
+async def execute_with_verification(intent: ClassifiedIntent, db=None, *, confirmed: bool = False) -> Dict[str, Any]:
     """
     Executes an action and then uses vision to verify it succeeded.
     Intent -> Plan -> Execute -> Verify.
@@ -24,7 +25,7 @@ async def execute_with_verification(intent: ClassifiedIntent, db=None) -> Dict[s
     
     # 2. Execute
     logger.info("Agent Core: Executing...")
-    execution_result = await execute_intent(intent, db=db)
+    execution_result = await execute_intent(intent, db=db, confirmed=confirmed)
     
     if not execution_result.get("success"):
         return execution_result
