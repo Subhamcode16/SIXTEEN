@@ -3,7 +3,7 @@
 from typing import Any
 
 try:
-    from core.security import SecurityZone, is_path_blocked
+    from core.security import SecurityZone, is_path_blocked, action_name_for_params, classify_zone
     from core.router import ClassifiedIntent, IntentType
     from core.memory import upsert_memory, list_memories
     from tools.system_tools import (
@@ -20,7 +20,7 @@ try:
     from core.token_tracker import get_token_summary
     from tools.agentic_tools import execute_contextual_action, autonomous_browser_loop
 except ImportError:
-    from julie.core.security import SecurityZone, is_path_blocked
+    from julie.core.security import SecurityZone, is_path_blocked, action_name_for_params, classify_zone
     from julie.core.router import ClassifiedIntent, IntentType
     from julie.core.memory import upsert_memory, list_memories
     from julie.tools.system_tools import (
@@ -40,7 +40,17 @@ except ImportError:
 
 def _security_check(intent: ClassifiedIntent, confirmed: bool) -> dict[str, Any] | None:
     """Return a blocking result when an intent is not allowed to execute."""
-    # Security is already checked in main.py before execution
+    action = action_name_for_params(intent.intent_type.value, intent.params)
+    zone = classify_zone(action)
+    if zone == SecurityZone.RED:
+        return {"success": False, "error": f"Blocked action: {action}", "zone": zone.value}
+    if zone == SecurityZone.YELLOW and not confirmed:
+        return {
+            "success": False,
+            "needs_confirmation": True,
+            "error": f"Confirmation required for action: {action}",
+            "zone": zone.value,
+        }
     return None
 
 
