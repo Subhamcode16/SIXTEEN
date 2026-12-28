@@ -9,12 +9,15 @@ class JulieConfig(BaseSettings):
     """Load config from .env and environment variables."""
 
     # LLM
+    gemini_api_key: str = ""
+    gemma_model: str = "gemma-4-26b-a4b-it"
     groq_api_key: str = ""
     cerebras_api_key: str = ""
 
     # Voice
     julie_wake_word: str = "hey sixteen"
     julie_voice: str = "en-US-AriaNeural"
+    julie_input_device: str = ""
     julie_log_level: str = "INFO"
 
     # Paths
@@ -62,8 +65,8 @@ class JulieConfig(BaseSettings):
 
     def validate(self) -> bool:
         """Check required config is present."""
-        if not self.groq_api_key and not self.cerebras_api_key:
-            print("ERROR: No LLM API key set. Set GROQ_API_KEY or CEREBRAS_API_KEY in .env")
+        if not self.gemini_api_key:
+            print("ERROR: No model API key set. Set GEMINI_API_KEY in julie/.env")
             return False
         return True
 

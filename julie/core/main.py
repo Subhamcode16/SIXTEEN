@@ -3,6 +3,7 @@
 import json
 import uuid
 import asyncio
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
 try:
-    from brain.groq_client import answer_with_llm, classify_with_llm, parse_classifier_json, amplify_prompt
+    from brain.model_client import answer_with_llm, classify_with_llm, parse_classifier_json, amplify_prompt
     from brain.prompt_builder import build_prompt
     from core.config import get_config
     from core.database import close_db, init_db
@@ -30,8 +31,10 @@ try:
     import core.whatsapp_gateway as whatsapp_gateway
     from core.state_manager import SystemMode, get_current_mode, set_mode
     from tools.dictation_tools import paste_text_to_cursor
+    from tools.window_capture import list_windows
+    from tools.screen_tools import CaptureGrant, vision_preflight
 except ImportError:
-    from julie.brain.groq_client import answer_with_llm, classify_with_llm, parse_classifier_json, amplify_prompt
+    from julie.brain.model_client import answer_with_llm, classify_with_llm, parse_classifier_json, amplify_prompt
     from julie.brain.prompt_builder import build_prompt
     from julie.core.config import get_config
     from julie.core.database import close_db, init_db
@@ -47,6 +50,8 @@ except ImportError:
     import julie.core.whatsapp_gateway as whatsapp_gateway
     from julie.core.state_manager import SystemMode, get_current_mode, set_mode
     from julie.tools.dictation_tools import paste_text_to_cursor
+    from julie.tools.window_capture import list_windows
+    from julie.tools.screen_tools import CaptureGrant, vision_preflight
 
 
 app = FastAPI(title="Julie Core", version="1.0.0")
@@ -68,8 +73,14 @@ db = None
 active_connections = []
 cursor_connections = []
 pending_actions = {}
+pending_captures = {}
 
 CONFIRMATION_TIMEOUT_SECONDS = 5
+CAPTURE_SELECTION_TIMEOUT_SECONDS = 60
+CAPTURE_UI_ORIGINS = frozenset({
+    "http://tauri.localhost", "tauri://localhost",
+    "http://localhost:1420", "http://127.0.0.1:1420",
+})
 
 
 async def broadcast_state(state: str) -> None:
@@ -308,19 +319,32 @@ async def websocket_endpoint(websocket: WebSocket):
                 if payload.get("source") == "voice":
                     await broadcast_state("THINKING")
                 
-                response = await handle_user_input(payload, msg_id)
+                response = await handle_user_input(
+                    payload, msg_id, connection_owner=id(websocket),
+                    capture_ui_trusted=websocket.headers.get("origin") in CAPTURE_UI_ORIGINS,
+                )
                 
                 is_dictate_mode = (get_current_mode() == SystemMode.DICTATE)
 
-                if payload.get("source") == "voice" and response.get("response") and not is_dictate_mode:
-                    import julie.voice.speaker as speaker
-                    speaker.speak(response["response"])
-                    
-                # After response is ready, broadcast SPEAKING then back to IDLE
-                if not is_dictate_mode:
-                    await broadcast_state("SPEAKING")
+                should_speak = (
+                    payload.get("source") == "voice" and response.get("response")
+                    and not is_dictate_mode and not response.get("needs_capture_selection")
+                    and not response.get("needs_confirmation")
+                )
             elif msg_type == "CONFIRM_ACTION":
                 response = await handle_confirmation(payload)
+            elif msg_type == "CONFIRM_CAPTURE":
+                if websocket.headers.get("origin") not in CAPTURE_UI_ORIGINS:
+                    response = {"success": False, "error": "Capture approval requires the desktop UI"}
+                else:
+                    response = await handle_capture_confirmation(payload, connection_owner=id(websocket))
+            elif msg_type == "STATE_CHANGE":
+                state = payload.get("state")
+                if state in {"IDLE", "LISTENING", "THINKING", "SPEAKING"}:
+                    await broadcast_state(state)
+                    response = {"success": True}
+                else:
+                    response = {"success": False, "error": "Invalid state"}
             elif msg_type in {"HEALTH_CHECK", "HEARTBEAT"}:
                 response = {"status": "ok"}
             else:
@@ -334,15 +358,13 @@ async def websocket_endpoint(websocket: WebSocket):
                     "payload": response,
                 }
             )
-            # Add a realistic visual delay for the "SPEAKING" animation to play properly
             if msg_type in {"USER_INPUT_TEXT", "USER_INPUT_VOICE"}:
-                if not is_dictate_mode:
-                    await asyncio.sleep(3)
-                    # Return to IDLE after reply is dispatched and animation plays
-                    await broadcast_state("IDLE")
-                else:
-                    # Return to IDLE immediately so voice can keep dictating
-                    await broadcast_state("IDLE")
+                if should_speak:
+                    import julie.voice.speaker as speaker
+                    await broadcast_state("SPEAKING")
+                    await asyncio.to_thread(speaker.speak, response["response"])
+                    await asyncio.to_thread(speaker.get_speaker().tts_queue.join)
+                await broadcast_state("IDLE")
 
     except WebSocketDisconnect:
         active_connections.remove(websocket)
@@ -351,6 +373,31 @@ async def websocket_endpoint(websocket: WebSocket):
         logger.error(f"WebSocket error: {exc}")
         if websocket in active_connections:
             active_connections.remove(websocket)
+    finally:
+        for action_id, pending in list(pending_captures.items()):
+            if pending["owner"] == id(websocket):
+                pending_captures.pop(action_id, None)
+
+
+async def handle_capture_confirmation(payload: dict, *, connection_owner: int) -> dict:
+    """Approve one selected window for one screen question."""
+    action_id = payload.get("action_id")
+    pending = pending_captures.get(action_id)
+    if pending is None or pending["owner"] != connection_owner:
+        return {"success": False, "error": "Unknown capture request"}
+    pending_captures.pop(action_id, None)  # A decision consumes the request.
+    if payload.get("decision") != "confirm":
+        return {"success": True, "response": "Screen sharing cancelled"}
+    if time.monotonic() - pending["created_at"] > CAPTURE_SELECTION_TIMEOUT_SECONDS:
+        return {"success": False, "error": "Screen sharing request expired"}
+    selected = str(payload.get("window_id", ""))
+    binding = next((w for w in pending["windows"] if str(w.hwnd) == selected), None)
+    if binding is None:
+        return {"success": False, "error": "Choose one of the listed windows"}
+    grant = CaptureGrant(binding, time.monotonic())
+    result = await execute_with_verification(pending["classified"], db=db, capture_grant=grant)
+    return {"success": result.get("success", False), "response": format_execution_response(result),
+            "detail": result}
 
 
 async def handle_confirmation(payload: dict) -> dict:
@@ -369,7 +416,7 @@ async def handle_confirmation(payload: dict) -> dict:
     if age_seconds > CONFIRMATION_TIMEOUT_SECONDS:
         return {"success": False, "response": "Confirmation timed out", "action_id": action_id}
 
-    exec_result = await execute_with_verification(pending["classified"], db=db)
+    exec_result = await execute_with_verification(pending["classified"], db=db, confirmed=True)
     response_text = format_execution_response(exec_result)
     try:
         await save_conversation_turn(
@@ -384,7 +431,8 @@ async def handle_confirmation(payload: dict) -> dict:
     return {"success": exec_result.get("success", False), "response": response_text, "detail": exec_result}
 
 
-async def handle_user_input(payload: dict, msg_id: str) -> dict:
+async def handle_user_input(payload: dict, msg_id: str, connection_owner: int | None = None,
+                            capture_ui_trusted: bool = False) -> dict:
     """Handle user input from text or voice."""
     text = payload.get("text", "").strip()
     source = payload.get("source", "unknown")
@@ -480,6 +528,38 @@ async def handle_user_input(payload: dict, msg_id: str) -> dict:
     classified = await classify_user_input(text)
     logger.info(f"Intent: {classified.intent_type.value} (confidence: {classified.confidence:.2f})")
 
+    if classified.intent_type == IntentType.SCREEN_ACTION:
+        if connection_owner is None or not capture_ui_trusted:
+            return {"success": False, "error": "Screen sharing needs the desktop consent dialog"}
+        preflight = await vision_preflight()
+        if not preflight["success"]:
+            return {"success": False, "error": "Gemma vision is unavailable; no window was captured. "
+                    + preflight["error"]}
+        for old_id, old in list(pending_captures.items()):
+            if old["owner"] == connection_owner or time.monotonic() - old["created_at"] > CAPTURE_SELECTION_TIMEOUT_SECONDS:
+                pending_captures.pop(old_id, None)
+        try:
+            windows = await asyncio.to_thread(list_windows)
+        except (RuntimeError, OSError, ImportError) as exc:
+            return {"success": False, "error": f"Cannot list shareable windows: {exc}"}
+        if not windows:
+            return {"success": False, "error": "No shareable app window is available"}
+        action_id = str(uuid.uuid4())
+        pending_captures[action_id] = {
+            "owner": connection_owner,
+            "created_at": time.monotonic(),
+            "classified": classified,
+            "windows": windows,
+        }
+        return {
+            "success": True,
+            "needs_capture_selection": True,
+            "action_id": action_id,
+            "response": "Choose one app window to share with hosted Gemma 4 for this question. "
+                        "Free-tier content may be used to improve Google's products.",
+            "windows": [w.display() for w in windows],
+        }
+
     try:
         await save_conversation_turn(
             db,
@@ -509,10 +589,7 @@ async def handle_user_input(payload: dict, msg_id: str) -> dict:
     logger.info(f"Security zone: {zone.value} | {describe_zone(zone)}")
 
     if zone == SecurityZone.RED:
-        response_text = (
-            f"I can't do that. {action_name} touches protected system areas. "
-            f"Say 'julie unlock {action_name} for this session' to proceed."
-        )
+        response_text = f"I can't do that. {action_name} is blocked because it touches protected system areas."
         return {
             "success": False,
             "response": response_text,

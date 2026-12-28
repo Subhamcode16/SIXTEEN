@@ -3,7 +3,7 @@
 from typing import Any
 
 try:
-    from core.security import SecurityZone, is_path_blocked
+    from core.security import SecurityZone, is_path_blocked, action_name_for_params, classify_zone
     from core.router import ClassifiedIntent, IntentType
     from core.memory import upsert_memory, list_memories
     from tools.system_tools import (
@@ -18,9 +18,9 @@ try:
     from tools.screen_tools import analyze_screen
     from tools.agent_handoff import handoff_to_antigravity
     from core.token_tracker import get_token_summary
-    from tools.agentic_tools import execute_contextual_action, autonomous_browser_loop
+    from tools.agentic_tools import execute_contextual_action
 except ImportError:
-    from julie.core.security import SecurityZone, is_path_blocked
+    from julie.core.security import SecurityZone, is_path_blocked, action_name_for_params, classify_zone
     from julie.core.router import ClassifiedIntent, IntentType
     from julie.core.memory import upsert_memory, list_memories
     from julie.tools.system_tools import (
@@ -35,12 +35,22 @@ except ImportError:
     from julie.tools.screen_tools import analyze_screen
     from julie.tools.agent_handoff import handoff_to_antigravity
     from julie.core.token_tracker import get_token_summary
-    from julie.tools.agentic_tools import execute_contextual_action, autonomous_browser_loop
+    from julie.tools.agentic_tools import execute_contextual_action
 
 
 def _security_check(intent: ClassifiedIntent, confirmed: bool) -> dict[str, Any] | None:
     """Return a blocking result when an intent is not allowed to execute."""
-    # Security is already checked in main.py before execution
+    action = action_name_for_params(intent.intent_type.value, intent.params)
+    zone = classify_zone(action)
+    if zone == SecurityZone.RED:
+        return {"success": False, "error": f"Blocked action: {action}", "zone": zone.value}
+    if zone == SecurityZone.YELLOW and not confirmed:
+        return {
+            "success": False,
+            "needs_confirmation": True,
+            "error": f"Confirmation required for action: {action}",
+            "zone": zone.value,
+        }
     return None
 
 
@@ -55,7 +65,8 @@ def _memory_key_from_fact(fact: str) -> str:
     return "_".join(lowered.split())[:64] or "memory"
 
 
-async def execute_intent(intent: ClassifiedIntent, db: Any = None, confirmed: bool = False) -> dict[str, Any]:
+async def execute_intent(intent: ClassifiedIntent, db: Any = None, confirmed: bool = False,
+                         capture_grant: Any = None) -> dict[str, Any]:
     """Execute or prepare execution for a classified intent."""
     security_result = _security_check(intent, confirmed=confirmed)
     if security_result:
@@ -152,8 +163,8 @@ async def execute_intent(intent: ClassifiedIntent, db: Any = None, confirmed: bo
 
     if intent.intent_type == IntentType.SCREEN_ACTION:
         # e.g., action == "screenshot"
-        prompt = intent.params.get("prompt", "What's on the screen?")
-        result = await analyze_screen(prompt)
+        prompt = intent.params.get("prompt") or intent.raw_input
+        result = await analyze_screen(prompt, grant=capture_grant)
         return {
             "success": result["success"],
             "tool": "analyze_screen",
@@ -168,15 +179,6 @@ async def execute_intent(intent: ClassifiedIntent, db: Any = None, confirmed: bo
             "tool": "agent_handoff",
             "detail": result,
         }
-
-    if intent.intent_type == IntentType.INFORMATION:
-        action = intent.params.get("action")
-        if action == "token_summary":
-            if db:
-                summary = await get_token_summary(db)
-                msg = f"Token Usage Summary:\nTotal Tokens: {summary['total']}\nPrompt: {summary['prompt']}\nCompletion: {summary['completion']}"
-                return {"success": True, "tool": "token_summary", "detail": msg}
-            return {"success": False, "error": "Database not available"}
 
     if intent.intent_type == IntentType.MEMORY:
         if db is None:
@@ -214,12 +216,6 @@ async def execute_intent(intent: ClassifiedIntent, db: Any = None, confirmed: bo
             "error": "Scheduling is not implemented yet",
         }
 
-    if intent.intent_type == IntentType.SCREEN_ACTION:
-        return {
-            "success": False,
-            "error": "Screen actions are not implemented yet",
-        }
-
     if intent.intent_type == IntentType.CONTEXTUAL_ACTION:
         action = intent.params.get("action")
         if action == "type":
@@ -228,16 +224,6 @@ async def execute_intent(intent: ClassifiedIntent, db: Any = None, confirmed: bo
             return {
                 "success": result.get("success", False),
                 "tool": "execute_contextual_action",
-                "detail": result,
-            }
-
-    if intent.intent_type == IntentType.AUTONOMOUS_ACTION:
-        goal = intent.params.get("goal")
-        if goal:
-            result = await autonomous_browser_loop(goal)
-            return {
-                "success": result.get("success", False),
-                "tool": "autonomous_browser_loop",
                 "detail": result,
             }
 

@@ -5,6 +5,7 @@ import uuid
 from core.router import IntentType, ClassifiedIntent
 from core.main import app, pending_actions
 from starlette.testclient import TestClient
+from datetime import datetime
 
 
 class ConfirmationFlowTestCase(unittest.TestCase):
@@ -32,7 +33,7 @@ class ConfirmationFlowTestCase(unittest.TestCase):
             raw_input="write file C:\\tmp\\x.txt",
         )
         aid = str(uuid.uuid4())
-        pending_actions[aid] = {"classified": fake_intent, "payload": {"session_id": "s1"}}
+        pending_actions[aid] = {"classified": fake_intent, "payload": {"session_id": "s1"}, "created_at": datetime.utcnow().isoformat()}
 
         try:
             with TestClient(app) as client:
@@ -61,7 +62,7 @@ class ConfirmationFlowTestCase(unittest.TestCase):
             raw_input="run echo hello in terminal",
         )
         aid = str(uuid.uuid4())
-        pending_actions[aid] = {"classified": fake_intent, "payload": {"session_id": "s1"}}
+        pending_actions[aid] = {"classified": fake_intent, "payload": {"session_id": "s1"}, "created_at": datetime.utcnow().isoformat()}
 
         try:
             with TestClient(app) as client:
@@ -79,10 +80,8 @@ class ConfirmationFlowTestCase(unittest.TestCase):
 
                     self.assertTrue(msg["payload"]["success"])
                     response_payload = msg["payload"]["response"]
-                    # For confirm->execute, core returns the raw tool result as `response`.
-                    # run_terminal_command returns a dict with stdout.
-                    self.assertIsInstance(response_payload, dict)
-                    self.assertEqual(response_payload.get("stdout").strip().lower(), "hello")
+                    self.assertEqual(response_payload, "I've executed the terminal command.")
+                    self.assertEqual(msg["payload"]["detail"]["detail"]["stdout"].strip().lower(), "hello")
         finally:
             pending_actions.pop(aid, None)
 

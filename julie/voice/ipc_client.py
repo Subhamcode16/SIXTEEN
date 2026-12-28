@@ -6,8 +6,6 @@ import asyncio
 import websockets
 from loguru import logger
 
-from .speaker import speak
-
 WS_URL = "ws://127.0.0.1:8766/ws"
 
 class VoiceIPCClient:
@@ -15,9 +13,12 @@ class VoiceIPCClient:
         self.ws = None
         self.running = False
         self._send_queue = asyncio.Queue()
+        self._loop = None
+        self.playback_active = False
 
     async def connect_and_listen(self):
         self.running = True
+        self._loop = asyncio.get_running_loop()
         while self.running:
             try:
                 logger.info(f"Connecting to core at {WS_URL}...")
@@ -46,6 +47,8 @@ class VoiceIPCClient:
         while True:
             try:
                 message = await self.ws.recv()
+                if isinstance(message, bytes):
+                    continue  # TTS audio is played by the desktop UI.
                 data = json.loads(message)
                 msg_type = data.get("type")
                 payload = data.get("payload", {})
@@ -54,8 +57,8 @@ class VoiceIPCClient:
                     response_text = payload.get("response")
                     if response_text:
                         logger.info(f"Julie: {response_text}")
-                        # Send to Kokoro TTS
-                        speak(response_text)
+                elif msg_type == "STATE_CHANGE":
+                    self.playback_active = payload.get("state") == "SPEAKING"
                 
             except websockets.exceptions.ConnectionClosed:
                 break
@@ -83,10 +86,7 @@ class VoiceIPCClient:
                 "session_id": "voice_session_1"
             }
         }
-        try:
-            self._send_queue.put_nowait(json.dumps(msg))
-        except Exception as e:
-            logger.error(f"Failed to queue voice input: {e}")
+        self._queue_message(msg)
 
     def send_state_update(self, state: str):
         """Signal the HUD that the voice pipeline is in a given state."""
@@ -95,10 +95,13 @@ class VoiceIPCClient:
             "id": str(uuid.uuid4()),
             "payload": {"state": state}
         }
-        try:
-            self._send_queue.put_nowait(json.dumps(msg))
-        except Exception as e:
-            logger.error(f"Failed to queue state update: {e}")
+        self._queue_message(msg)
+
+    def _queue_message(self, message: dict):
+        if self._loop is None or self.ws is None:
+            logger.warning("Voice backend is not connected; dropping message")
+            return
+        self._loop.call_soon_threadsafe(self._send_queue.put_nowait, json.dumps(message))
 
     def stop(self):
         self.running = False

@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useRef, useMemo, Component, ErrorInfo } from 'react'
+import React, { useEffect, useState, useRef, useMemo, Component } from 'react'
+import type { ErrorInfo } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
@@ -308,9 +309,9 @@ function ParticleSphere({ state }: { state: AppState }) {
   return (
     <points ref={pointsRef}>
       <bufferGeometry>
-        <bufferAttribute attach="attributes-position" count={positions.length / 3} array={positions} itemSize={3} />
-        <bufferAttribute attach="attributes-size" count={sizes.length} array={sizes} itemSize={1} />
-        <bufferAttribute attach="attributes-alphaOffset" count={alphas.length} array={alphas} itemSize={1} />
+        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
+        <bufferAttribute attach="attributes-size" args={[sizes, 1]} />
+        <bufferAttribute attach="attributes-alphaOffset" args={[alphas, 1]} />
       </bufferGeometry>
       <shaderMaterial
         ref={materialRef}
@@ -333,10 +334,14 @@ export default function App() {
   const [state, setState] = useState<AppState>('SLEEPING')
   const [audioLevel, setAudioLevel] = useState(0)
   const [pendingAction, setPendingAction] = useState<{id: string, text: string} | null>(null)
+  const [pendingCapture, setPendingCapture] = useState<{
+    id: string, text: string, windows: {id: string, title: string, app: string}[]
+  } | null>(null)
+  const [selectedWindow, setSelectedWindow] = useState('')
+  const [lastResponse, setLastResponse] = useState('')
   const wsRef = useRef<WebSocket | null>(null)
-  const recognitionRef = useRef<any>(null)
   
-  const inactivityTimerRef = useRef<NodeJS.Timeout | null>(null)
+  const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     if (state !== 'SLEEPING') {
@@ -399,8 +404,15 @@ export default function App() {
             const msg = JSON.parse(e.data)
             if (msg.type === 'STATE_CHANGE') {
               setState(msg.payload.state as AppState)
-            } else if (msg.type === 'USER_INPUT_TEXT_RESPONSE') {
-              if (msg.payload && msg.payload.needs_confirmation) {
+            } else if (msg.type === 'USER_INPUT_TEXT_RESPONSE' || msg.type === 'USER_INPUT_VOICE_RESPONSE') {
+              if (msg.payload && msg.payload.needs_capture_selection) {
+                setSelectedWindow('')
+                setPendingCapture({
+                  id: msg.payload.action_id,
+                  text: msg.payload.response,
+                  windows: msg.payload.windows || []
+                })
+              } else if (msg.payload && msg.payload.needs_confirmation) {
                 setPendingAction({
                   id: msg.payload.action_id,
                   text: msg.payload.response
@@ -411,6 +423,10 @@ export default function App() {
               }
             } else if (msg.type === 'CONFIRM_ACTION_RESPONSE') {
                setPendingAction(null);
+            } else if (msg.type === 'CONFIRM_CAPTURE_RESPONSE') {
+              setPendingCapture(null)
+              setSelectedWindow('')
+              setLastResponse(msg.payload?.response || msg.payload?.error || '')
             }
           } catch {}
         } else {
@@ -430,79 +446,11 @@ export default function App() {
     }
     connect()
 
-    // Web Speech API Setup (Wake Word & Command)
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    let recognition: any;
-    
-    if (SpeechRecognition) {
-      recognition = new SpeechRecognition();
-      recognition.continuous = true;
-      recognition.interimResults = false;
-      
-      let isListeningForCommand = false;
-
-      const sendCommand = (text: string) => {
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-          try {
-            const msg = {
-              type: "USER_INPUT_TEXT",
-              id: Date.now().toString() + "-" + Math.floor(Math.random() * 1000000),
-              payload: { text, session_id: "voice_tauri", source: "voice" }
-            };
-            wsRef.current.send(JSON.stringify(msg));
-          } catch (e) {
-            console.error("Failed to send command:", e);
-          }
-        }
-      };
-
-      recognition.onresult = (event: any) => {
-        const last = event.results.length - 1;
-        const rawTranscript = event.results[last][0].transcript.toLowerCase().trim();
-        const transcript = rawTranscript.replace(/[.,!?]/g, '');
-        console.log("Heard:", transcript);
-        
-        const hasWakeWord = transcript.includes("hey sixteen") || transcript.includes("sixteen") || transcript.includes("hey 16") || transcript.includes("16");
-        
-        if (!isListeningForCommand && hasWakeWord) {
-            // Wake word detected!
-            setState("LISTENING");
-            
-            // If there's more text after the wake word, process it immediately
-            const parts = transcript.split(/hey sixteen|sixteen|hey 16|16/);
-            const cmd = parts[parts.length-1].trim();
-            if (cmd.length > 0) {
-               sendCommand(cmd);
-            } else {
-               // Wait for the next speech result to be the command
-               isListeningForCommand = true;
-               // Tell backend the wake word was heard so it can acknowledge (e.g. "Yes?")
-               sendCommand("sixteen");
-            }
-        } else if (isListeningForCommand) {
-            // This is the command following the wake word
-            sendCommand(transcript);
-            isListeningForCommand = false;
-        }
-      };
-
-      recognition.onend = () => {
-        // Auto-restart to keep listening infinitely (Soft Sleep)
-        try { recognition.start(); } catch(e){}
-      };
-
-      recognitionRef.current = recognition;
-      try { recognition.start(); } catch(e){}
-    }
-
     return () => {
       cancelAnimationFrame(animationFrameId)
       window.removeEventListener('click', resumeAudio)
       window.removeEventListener('keydown', resumeAudio)
       wsRef.current?.close()
-      if (SpeechRecognition && recognition) {
-        try { recognition.onend = null; recognition.stop(); } catch(e){}
-      }
     }
   }, [])
 
@@ -559,6 +507,44 @@ export default function App() {
                 Deny
               </button>
             </div>
+          </div>
+        )}
+        {pendingCapture && (
+          <div role="dialog" aria-label="Share one window with Gemma" style={{
+            position: 'absolute', top: '5px', left: '5px', right: '5px',
+            background: 'rgba(0,0,0,0.94)', color: 'white', padding: '10px', borderRadius: '8px',
+            zIndex: 20, display: 'flex', flexDirection: 'column', gap: '8px',
+            maxHeight: '240px', overflowY: 'auto'
+          }}>
+            <p style={{ margin: 0, fontSize: '12px' }}>{pendingCapture.text}</p>
+            <select aria-label="Window to share" value={selectedWindow}
+              onChange={event => setSelectedWindow(event.target.value)}>
+              <option value="">Select a window</option>
+              {pendingCapture.windows.map(window => (
+                <option key={window.id} value={window.id}>{window.app}: {window.title}</option>
+              ))}
+            </select>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button disabled={!selectedWindow} onClick={() => {
+                wsRef.current?.send(JSON.stringify({
+                  type: 'CONFIRM_CAPTURE', id: Date.now().toString(),
+                  payload: { action_id: pendingCapture.id, decision: 'confirm', window_id: selectedWindow }
+                }))
+              }}>Share for this question</button>
+              <button onClick={() => {
+                wsRef.current?.send(JSON.stringify({
+                  type: 'CONFIRM_CAPTURE', id: Date.now().toString(),
+                  payload: { action_id: pendingCapture.id, decision: 'cancel' }
+                }))
+                setPendingCapture(null)
+              }}>Cancel</button>
+            </div>
+          </div>
+        )}
+        {lastResponse && !pendingCapture && (
+          <div role="status" style={{ position: 'absolute', bottom: 0, left: 0, right: 0,
+            color: 'white', background: 'rgba(0,0,0,0.8)', fontSize: '12px', padding: '6px' }}>
+            {lastResponse}
           </div>
         )}
       </div>
