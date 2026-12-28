@@ -333,6 +333,11 @@ export default function App() {
   const [state, setState] = useState<AppState>('SLEEPING')
   const [audioLevel, setAudioLevel] = useState(0)
   const [pendingAction, setPendingAction] = useState<{id: string, text: string} | null>(null)
+  const [pendingCapture, setPendingCapture] = useState<{
+    id: string, text: string, windows: {id: string, title: string, app: string}[]
+  } | null>(null)
+  const [selectedWindow, setSelectedWindow] = useState('')
+  const [lastResponse, setLastResponse] = useState('')
   const wsRef = useRef<WebSocket | null>(null)
   const recognitionRef = useRef<any>(null)
   
@@ -388,7 +393,7 @@ export default function App() {
 
     // WebSocket Setup
     const connect = () => {
-      const ws = new WebSocket('ws://127.0.0.1:8766/ws')
+      const ws = new WebSocket('ws://127.0.0.1:8765/ws')
       ws.binaryType = 'arraybuffer'
       wsRef.current = ws
       
@@ -400,7 +405,14 @@ export default function App() {
             if (msg.type === 'STATE_CHANGE') {
               setState(msg.payload.state as AppState)
             } else if (msg.type === 'USER_INPUT_TEXT_RESPONSE') {
-              if (msg.payload && msg.payload.needs_confirmation) {
+              if (msg.payload && msg.payload.needs_capture_selection) {
+                setSelectedWindow('')
+                setPendingCapture({
+                  id: msg.payload.action_id,
+                  text: msg.payload.response,
+                  windows: msg.payload.windows || []
+                })
+              } else if (msg.payload && msg.payload.needs_confirmation) {
                 setPendingAction({
                   id: msg.payload.action_id,
                   text: msg.payload.response
@@ -411,6 +423,10 @@ export default function App() {
               }
             } else if (msg.type === 'CONFIRM_ACTION_RESPONSE') {
                setPendingAction(null);
+            } else if (msg.type === 'CONFIRM_CAPTURE_RESPONSE') {
+              setPendingCapture(null)
+              setSelectedWindow('')
+              setLastResponse(msg.payload?.response || msg.payload?.error || '')
             }
           } catch {}
         } else {
@@ -559,6 +575,43 @@ export default function App() {
                 Deny
               </button>
             </div>
+          </div>
+        )}
+        {pendingCapture && (
+          <div role="dialog" aria-label="Share one window with Gemma" style={{
+            position: 'absolute', top: '5px', left: '5px', right: '5px',
+            background: 'rgba(0,0,0,0.94)', color: 'white', padding: '10px', borderRadius: '8px',
+            zIndex: 20, display: 'flex', flexDirection: 'column', gap: '8px'
+          }}>
+            <p style={{ margin: 0, fontSize: '12px' }}>{pendingCapture.text}</p>
+            <select aria-label="Window to share" value={selectedWindow}
+              onChange={event => setSelectedWindow(event.target.value)}>
+              <option value="">Select a window</option>
+              {pendingCapture.windows.map(window => (
+                <option key={window.id} value={window.id}>{window.app}: {window.title}</option>
+              ))}
+            </select>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button disabled={!selectedWindow} onClick={() => {
+                wsRef.current?.send(JSON.stringify({
+                  type: 'CONFIRM_CAPTURE', id: Date.now().toString(),
+                  payload: { action_id: pendingCapture.id, decision: 'confirm', window_id: selectedWindow }
+                }))
+              }}>Share for this question</button>
+              <button onClick={() => {
+                wsRef.current?.send(JSON.stringify({
+                  type: 'CONFIRM_CAPTURE', id: Date.now().toString(),
+                  payload: { action_id: pendingCapture.id, decision: 'cancel' }
+                }))
+                setPendingCapture(null)
+              }}>Cancel</button>
+            </div>
+          </div>
+        )}
+        {lastResponse && !pendingCapture && (
+          <div role="status" style={{ position: 'absolute', bottom: 0, left: 0, right: 0,
+            color: 'white', background: 'rgba(0,0,0,0.8)', fontSize: '12px', padding: '6px' }}>
+            {lastResponse}
           </div>
         )}
       </div>
