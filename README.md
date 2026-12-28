@@ -20,13 +20,15 @@
 
 Combining real-time screen vision, advanced UI accessibility hooks, and an autonomous "Action-Observation" loop, Sixteen is capable of fully taking over the system to execute complex browser-based or system-level tasks.
 
+**Development status:** the current cloud-model integration is text-only. Screen uploads and autonomous screenshot-driven browser actions are disabled while capture consent and per-action safety controls are built. The capabilities below describe the intended product, not a finished release.
+
 ---
 
 ## Features
 
 - **The Orb Interface:** A sleek, transparent, always-on-top React/Tauri component that visually indicates the AI's current state (IDLE, LISTENING, THINKING, SPEAKING).
 - **Agentic Computer Use & AI Cursor:** An overlay cursor controlled by Sixteen that mimics human movements and performs high-level automation, giving you visual feedback of the AI's actions.
-- **Contextual Pointing (Hybrid Approach):** Point at an element and say *"Type XYZ in here."* Windows UI Automation provides the pointer context; hosted Gemma 4 vision is used for screenshot questions.
+- **Contextual Pointing (Hybrid Approach):** Point at an element and say *"Type XYZ in here."* Windows UI Automation provides the pointer context.
 - **Action-Observation Loop:** Give Sixteen a high-level goal (e.g., *"Book a flight to NYC"*). It will recursively analyze the browser screen, determine the next steps, and execute UI events (clicks, typing, navigation) completely autonomously.
 - **Always-on Wake Word:** Continuous local background listening with ultra-low latency, instantly activating the system when it hears *"Hey, Sixteen"*.
 - **Physical Interruptibility:** When Sixteen is autonomously controlling the mouse, simply moving your physical mouse will interrupt and cancel the AI's current task, instantly returning control to you.
@@ -62,7 +64,7 @@ Combining real-time screen vision, advanced UI accessibility hooks, and an auton
 
 ### Agentic Capabilities
 - **Screen Capture:** MSS & Pillow (with aggressive caching/compression)
-- **Computer Vision:** Gemma 4 image input, subject to a successful vision probe on the selected API account
+- **Computer Vision:** The Gemma adapter can probe image input with a generated test image. Live screen uploads and autonomous screenshot-driven browser actions are disabled pending capture consent and action-level safeguards.
 - **UI Automation:** Windows `uiautomation`, `pyautogui`, & `pynput`
 - **Browser Control:** Playwright & `CloakBrowser` framework for isolated execution
 
@@ -106,7 +108,7 @@ GEMINI_API_KEY=your_key_here
 GEMMA_MODEL=gemma-4-26b-a4b-it
 ```
 
-Before using screen actions, run `python -m julie.brain.model_client` from the repository root. It tests text and image requests with a generated colour square; it never captures your screen. Both checks must report `ok`. The hosted Gemma image endpoint has had failure reports. A failed vision request returns an error instead of silently switching models. The API's free tier has quotas and requires a key.
+Run `python -m julie.brain.model_client` from the repository root to test text and image API access with a generated colour square; it never captures your screen. Both checks must report `ok` before future screen integration. The hosted Gemma image endpoint has had failure reports. The API's free tier has quotas and requires a key.
 
 ### 3. Set Up the Tauri/React Frontend
 Open a **new** terminal window and run:
