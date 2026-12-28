@@ -4,6 +4,8 @@ uvicorn[standard]>=0.32,<1
 websockets>=13,<16
 python-dotenv>=1.0,<2
 pydantic>=2.10,<3
+slowapi>=0.1,<1
+limits>=3,<6
 
 # LLM
 httpx>=0.28,<1
@@ -15,6 +17,9 @@ kokoro-onnx==0.5.0
 soundfile>=0.12.1
 sounddevice==0.4.7
 PyAudio==0.2.14
+numpy>=1.26,<3
+scipy>=1.13,<2
+requests>=2.32,<3
 
 # Browser
 cloakbrowser
@@ -25,9 +30,12 @@ Pillow==10.3.0
 mss==9.0.1
 psutil==5.9.8
 pywin32==306
+uiautomation>=2,<3
+pyperclip>=1.9,<2
 
 # Storage
 aiosqlite==0.20.0
+PyYAML>=6,<7
 
 # Scheduling
 APScheduler==3.10.4
