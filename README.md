@@ -26,7 +26,7 @@ Combining real-time screen vision, advanced UI accessibility hooks, and an auton
 
 - **The Orb Interface:** A sleek, transparent, always-on-top React/Tauri component that visually indicates the AI's current state (IDLE, LISTENING, THINKING, SPEAKING).
 - **Agentic Computer Use & AI Cursor:** An overlay cursor controlled by Sixteen that mimics human movements and performs high-level automation, giving you visual feedback of the AI's actions.
-- **Contextual Pointing (Hybrid Approach):** Simply point at an element on your screen and tell Sixteen, *"Type XYZ in here."* Using the Windows UIAutomation API combined with Groq Vision fallback, Sixteen instantly understands your pointer's context.
+- **Contextual Pointing (Hybrid Approach):** Point at an element and say *"Type XYZ in here."* Windows UI Automation provides the pointer context; hosted Gemma 4 vision is used for screenshot questions.
 - **Action-Observation Loop:** Give Sixteen a high-level goal (e.g., *"Book a flight to NYC"*). It will recursively analyze the browser screen, determine the next steps, and execute UI events (clicks, typing, navigation) completely autonomously.
 - **Always-on Wake Word:** Continuous local background listening with ultra-low latency, instantly activating the system when it hears *"Hey, Sixteen"*.
 - **Physical Interruptibility:** When Sixteen is autonomously controlling the mouse, simply moving your physical mouse will interrupt and cancel the AI's current task, instantly returning control to you.
@@ -56,13 +56,13 @@ Combining real-time screen vision, advanced UI accessibility hooks, and an auton
 
 ### Backend / Core
 - **Server:** FastAPI (Python 3.11)
-- **AI Core:** Groq API (Llama-3-70B & LLaVA Vision models)
+- **AI Core:** Hosted open-weight Gemma 4 through the Gemini Developer API
 - **Database:** SQLite & aiosqlite
 - **Event Bus:** Asynchronous WebSockets (`websockets`)
 
 ### Agentic Capabilities
 - **Screen Capture:** MSS & Pillow (with aggressive caching/compression)
-- **Computer Vision:** Groq Vision models for screenshot-to-action inference
+- **Computer Vision:** Gemma 4 image input, subject to a successful vision probe on the selected API account
 - **UI Automation:** Windows `uiautomation`, `pyautogui`, & `pynput`
 - **Browser Control:** Playwright & `CloakBrowser` framework for isolated execution
 
@@ -97,13 +97,16 @@ python -m venv .venv311
 .venv311\Scripts\activate
 
 # Install dependencies
-pip install -r requirements.txt
+pip install -r julie/requirements.txt
 ```
 
-Set up your environment variables by creating a `.env` file in the root directory:
+Copy `julie/.env.example` to `julie/.env` and add a Gemini Developer API key:
 ```env
-GROQ_API_KEY=your_groq_api_key_here
+GEMINI_API_KEY=your_key_here
+GEMMA_MODEL=gemma-4-26b-a4b-it
 ```
+
+Before using screen actions, run `python -m julie.brain.model_client` from the repository root. It tests text and image requests with a generated colour square; it never captures your screen. Both checks must report `ok`. The hosted Gemma image endpoint has had failure reports. A failed vision request returns an error instead of silently switching models. The API's free tier has quotas and requires a key.
 
 ### 3. Set Up the Tauri/React Frontend
 Open a **new** terminal window and run:
