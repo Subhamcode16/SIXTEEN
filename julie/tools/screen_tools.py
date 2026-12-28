@@ -1,65 +1,71 @@
-"""Screen capture helpers; hosted screen analysis is disabled."""
+"""Task-scoped screen analysis of one explicitly selected Windows window."""
 
-import io
+from __future__ import annotations
+
+import asyncio
 import base64
-import mss
-from PIL import Image
-from loguru import logger
-from typing import Optional, Dict, Any
-
-from PIL import ImageDraw
-import hashlib
+import io
 import time
+from dataclasses import dataclass
+from typing import Any
 
-_vision_cache = {}
-CACHE_TTL = 300 # 5 minutes
+from PIL import Image
 
-
-def capture_screen_base64(draw_cursor: bool = False, cx: int = 0, cy: int = 0) -> str:
-    """Capture screen and return base64 encoded jpeg with aggressive compression."""
-    with mss.mss() as sct:
-        monitor = sct.monitors[1]
-        sct_img = sct.grab(monitor)
-        img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
-        
-        if draw_cursor:
-            draw = ImageDraw.Draw(img)
-            r = 15
-            draw.ellipse((cx-r, cy-r, cx+r, cy+r), outline="red", width=5)
-
-        # Aggressive resize for LLM processing speed
-        max_width = 1024
-        if img.width > max_width:
-            ratio = max_width / float(img.width)
-            new_height = int(img.height * ratio)
-            img = img.resize((max_width, new_height), Image.Resampling.NEAREST) # NEAREST is faster
-            
-        buffer = io.BytesIO()
-        img.save(buffer, format="JPEG", quality=60, optimize=True)
-        return base64.b64encode(buffer.getvalue()).decode("utf-8")
+try:
+    from brain.model_client import answer_with_vision
+    from tools.window_capture import WindowBinding, capture_window
+except ImportError:
+    from julie.brain.model_client import answer_with_vision
+    from julie.tools.window_capture import WindowBinding, capture_window
 
 
-async def analyze_screen(prompt: str, draw_cursor: bool = False, cx: int = 0, cy: int = 0) -> Dict[str, Any]:
-    """Refuse screen egress until capture scope and consent are implemented."""
-    return {"success": False, "error": "Screen analysis is disabled pending capture consent."}
+@dataclass
+class CaptureGrant:
+    """One use, one bound window, one user-approved request."""
 
-async def analyze_cursor_context(prompt: str) -> Dict[str, Any]:
-    """Capture screen with a red dot at the cursor and analyze it."""
-    import pyautogui
-    x, y = pyautogui.position()
-    return await analyze_screen(prompt, draw_cursor=True, cx=x, cy=y)
+    binding: WindowBinding
+    issued_at: float
+    used: bool = False
 
-async def find_text_on_screen(text: str) -> Dict[str, Any]:
-    """Find specific text on the screen using Vision OCR."""
-    prompt = f"Find the exact location of the text '{text}' on the screen. Return its approximate bounding box or position."
-    return await analyze_screen(prompt)
+    def consume(self) -> WindowBinding:
+        if self.used or time.monotonic() - self.issued_at > 30:
+            raise ValueError("Capture approval expired or was already used")
+        self.used = True
+        return self.binding
+
+
+def _jpeg(image: Image.Image) -> str:
+    if max(image.size) > 1280:
+        image = image.copy()
+        image.thumbnail((1280, 1280))
+    output = io.BytesIO()
+    image.save(output, format="JPEG", quality=70)
+    return base64.b64encode(output.getvalue()).decode("ascii")
+
+
+async def analyze_screen(prompt: str, *, grant: CaptureGrant | None = None) -> dict[str, Any]:
+    """Require a one-use grant before capture or any cloud image request."""
+    if grant is None:
+        return {"success": False, "error": "Choose a window and approve sharing it for this task first."}
+    try:
+        binding = grant.consume()
+        image = await asyncio.to_thread(capture_window, binding)
+        result = await answer_with_vision(prompt, _jpeg(image))
+        return {"success": result.success, "answer": result.content, "error": result.error}
+    except Exception:
+        # COM and capture backends raise their own exception types. They all
+        # fail closed; details may contain private window text or file paths.
+        return {"success": False, "error": "Selected window could not be safely captured."}
+
+
+async def analyze_cursor_context(prompt: str) -> dict[str, Any]:
+    return {"success": False, "error": "Cursor analysis requires a selected-window capture grant."}
+
+
+async def find_text_on_screen(text: str) -> dict[str, Any]:
+    return {"success": False, "error": "Text search requires a selected-window capture grant."}
+
 
 async def verify_action(expected_state: str) -> bool:
-    """Take a screenshot and verify if the expected UI state is present."""
-    prompt = f"Does this screenshot show that the following state is achieved: '{expected_state}'? Reply strictly with YES or NO, followed by a brief reason."
-    result = await analyze_screen(prompt)
-    if result["success"]:
-        answer = result["answer"].upper()
-        return "YES" in answer[:10]
+    # The executor does not hold a blanket capture grant for follow-up images.
     return False
-
