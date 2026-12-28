@@ -340,7 +340,6 @@ export default function App() {
   const [selectedWindow, setSelectedWindow] = useState('')
   const [lastResponse, setLastResponse] = useState('')
   const wsRef = useRef<WebSocket | null>(null)
-  const recognitionRef = useRef<any>(null)
   
   const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -447,79 +446,11 @@ export default function App() {
     }
     connect()
 
-    // Web Speech API Setup (Wake Word & Command)
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    let recognition: any;
-    
-    if (SpeechRecognition) {
-      recognition = new SpeechRecognition();
-      recognition.continuous = true;
-      recognition.interimResults = false;
-      
-      let isListeningForCommand = false;
-
-      const sendCommand = (text: string) => {
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-          try {
-            const msg = {
-              type: "USER_INPUT_TEXT",
-              id: Date.now().toString() + "-" + Math.floor(Math.random() * 1000000),
-              payload: { text, session_id: "voice_tauri", source: "voice" }
-            };
-            wsRef.current.send(JSON.stringify(msg));
-          } catch (e) {
-            console.error("Failed to send command:", e);
-          }
-        }
-      };
-
-      recognition.onresult = (event: any) => {
-        const last = event.results.length - 1;
-        const rawTranscript = event.results[last][0].transcript.toLowerCase().trim();
-        const transcript = rawTranscript.replace(/[.,!?]/g, '');
-        console.log("Heard:", transcript);
-        
-        const hasWakeWord = transcript.includes("hey sixteen") || transcript.includes("sixteen") || transcript.includes("hey 16") || transcript.includes("16");
-        
-        if (!isListeningForCommand && hasWakeWord) {
-            // Wake word detected!
-            setState("LISTENING");
-            
-            // If there's more text after the wake word, process it immediately
-            const parts = transcript.split(/hey sixteen|sixteen|hey 16|16/);
-            const cmd = parts[parts.length-1].trim();
-            if (cmd.length > 0) {
-               sendCommand(cmd);
-            } else {
-               // Wait for the next speech result to be the command
-               isListeningForCommand = true;
-               // Tell backend the wake word was heard so it can acknowledge (e.g. "Yes?")
-               sendCommand("sixteen");
-            }
-        } else if (isListeningForCommand) {
-            // This is the command following the wake word
-            sendCommand(transcript);
-            isListeningForCommand = false;
-        }
-      };
-
-      recognition.onend = () => {
-        // Auto-restart to keep listening infinitely (Soft Sleep)
-        try { recognition.start(); } catch(e){}
-      };
-
-      recognitionRef.current = recognition;
-      try { recognition.start(); } catch(e){}
-    }
-
     return () => {
       cancelAnimationFrame(animationFrameId)
       window.removeEventListener('click', resumeAudio)
       window.removeEventListener('keydown', resumeAudio)
       wsRef.current?.close()
-      if (SpeechRecognition && recognition) {
-        try { recognition.onend = null; recognition.stop(); } catch(e){}
-      }
     }
   }, [])
 

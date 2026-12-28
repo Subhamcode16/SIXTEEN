@@ -110,7 +110,7 @@ GEMMA_MODEL=gemma-4-26b-a4b-it
 
 Run `python -m julie.brain.model_client` from the repository root to test text and image API access with a generated colour square; it never captures your screen. Both checks must report `ok` before using screen analysis. The hosted Gemma image endpoint has had failure reports. The API's free tier has quotas and requires a key.
 
-Screen questions in the desktop UI require selecting one visible app window and pressing **Share for this question**. Sixteen captures that window once, masks password controls reported by Windows UI Automation, and sends the reduced JPEG to hosted Gemma 4. There is no monitor capture fallback. Capture fails when the window changes, accessibility inspection fails, or the window cannot be captured privately. Avoid sharing windows containing other secrets, since custom controls may not identify them as password fields. Cancel closes the request without capturing. Free-tier API content may be used to improve Google's products. The autonomous browser loop remains disabled.
+Screen questions first check Gemma vision with a generated red square. If that check fails, no window is captured. When it succeeds, the desktop UI requires selecting one visible app window and pressing **Share for this question**. Sixteen captures that window once, masks password controls reported by Windows UI Automation, and sends the reduced JPEG to hosted Gemma 4. There is no monitor capture fallback. Capture fails when the window changes, accessibility inspection fails, or the window cannot be captured privately. Avoid sharing windows containing other secrets, since custom controls may not identify them as password fields. Cancel closes the request without capturing. Free-tier API content may be used to improve Google's products. The autonomous browser loop remains disabled.
 
 ### 3. Set Up the Tauri/React Frontend
 Open a **new** terminal window and run:
@@ -120,22 +120,26 @@ npm install
 ```
 
 ### 4. Running Sixteen
-To run Sixteen, you need to start both the Python backend and the Tauri frontend.
-
-**Terminal 1 (Backend):**
-```bash
-# From the root directory
-call .venv311\Scripts\activate
-uvicorn julie.core.main:app --host 127.0.0.1 --port 8766
+Build the Windows desktop executable once with Rust/Cargo and Visual Studio C++ Build Tools installed:
+```powershell
+cd julie-ui
+npm run tauri build -- --no-bundle
+cd ..
 ```
 
-**Terminal 2 (Frontend):**
-```bash
-# From the julie-ui directory
-npm run tauri dev
+Then start both the local backend and desktop UI from the repository root:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-sixteen.ps1
 ```
 
-The Sixteen Orb will appear as a transparent overlay on your screen. Say *"Hey Sixteen"* to wake it up!
+The launcher reuses a healthy Sixteen backend on port 8766. If another process occupies that port, it stops with an error; check `data/backend-stderr.log`. Closing the desktop window stops the backend started by this launcher.
+
+To use the local Whisper microphone listener, place `kokoro-v1.0.onnx` and `voices-v1.0.bin` in the repository root, make sure Windows Sound has a working microphone input, then run:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-sixteen.ps1 -WithVoice
+```
+
+Say *"Hey Sixteen"* after the listener starts. Voice recognition waits for a complete phrase and is not a microsecond-latency streaming pipeline.
 
 ---
 

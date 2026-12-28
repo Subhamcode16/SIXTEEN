@@ -17,6 +17,7 @@ class JulieConfig(BaseSettings):
     # Voice
     julie_wake_word: str = "hey sixteen"
     julie_voice: str = "en-US-AriaNeural"
+    julie_input_device: str = ""
     julie_log_level: str = "INFO"
 
     # Paths

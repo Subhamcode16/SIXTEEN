@@ -34,6 +34,22 @@ class CaptureGrant:
         return self.binding
 
 
+_vision_checked_at = 0.0
+
+
+async def vision_preflight() -> dict[str, Any]:
+    """Check hosted image support using generated pixels before window consent."""
+    global _vision_checked_at
+    if time.monotonic() - _vision_checked_at < 300:
+        return {"success": True}
+    image = Image.new("RGB", (32, 32), (255, 0, 0))
+    result = await answer_with_vision("What is the main color? Reply with one word.", _jpeg(image))
+    if result.success and "red" in result.content.lower():
+        _vision_checked_at = time.monotonic()
+        return {"success": True}
+    return {"success": False, "error": result.error or "Gemma vision did not identify the test image"}
+
+
 def _jpeg(image: Image.Image) -> str:
     if max(image.size) > 1280:
         image = image.copy()

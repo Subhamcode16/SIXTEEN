@@ -32,7 +32,7 @@ try:
     from core.state_manager import SystemMode, get_current_mode, set_mode
     from tools.dictation_tools import paste_text_to_cursor
     from tools.window_capture import list_windows
-    from tools.screen_tools import CaptureGrant
+    from tools.screen_tools import CaptureGrant, vision_preflight
 except ImportError:
     from julie.brain.model_client import answer_with_llm, classify_with_llm, parse_classifier_json, amplify_prompt
     from julie.brain.prompt_builder import build_prompt
@@ -51,7 +51,7 @@ except ImportError:
     from julie.core.state_manager import SystemMode, get_current_mode, set_mode
     from julie.tools.dictation_tools import paste_text_to_cursor
     from julie.tools.window_capture import list_windows
-    from julie.tools.screen_tools import CaptureGrant
+    from julie.tools.screen_tools import CaptureGrant, vision_preflight
 
 
 app = FastAPI(title="Julie Core", version="1.0.0")
@@ -338,6 +338,13 @@ async def websocket_endpoint(websocket: WebSocket):
                     response = {"success": False, "error": "Capture approval requires the desktop UI"}
                 else:
                     response = await handle_capture_confirmation(payload, connection_owner=id(websocket))
+            elif msg_type == "STATE_CHANGE":
+                state = payload.get("state")
+                if state in {"IDLE", "LISTENING", "THINKING", "SPEAKING"}:
+                    await broadcast_state(state)
+                    response = {"success": True}
+                else:
+                    response = {"success": False, "error": "Invalid state"}
             elif msg_type in {"HEALTH_CHECK", "HEARTBEAT"}:
                 response = {"status": "ok"}
             else:
@@ -356,7 +363,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     import julie.voice.speaker as speaker
                     await broadcast_state("SPEAKING")
                     await asyncio.to_thread(speaker.speak, response["response"])
-                    await asyncio.sleep(3)
+                    await asyncio.to_thread(speaker.get_speaker().tts_queue.join)
                 await broadcast_state("IDLE")
 
     except WebSocketDisconnect:
@@ -524,6 +531,10 @@ async def handle_user_input(payload: dict, msg_id: str, connection_owner: int | 
     if classified.intent_type == IntentType.SCREEN_ACTION:
         if connection_owner is None or not capture_ui_trusted:
             return {"success": False, "error": "Screen sharing needs the desktop consent dialog"}
+        preflight = await vision_preflight()
+        if not preflight["success"]:
+            return {"success": False, "error": "Gemma vision is unavailable; no window was captured. "
+                    + preflight["error"]}
         for old_id, old in list(pending_captures.items()):
             if old["owner"] == connection_owner or time.monotonic() - old["created_at"] > CAPTURE_SELECTION_TIMEOUT_SECONDS:
                 pending_captures.pop(old_id, None)

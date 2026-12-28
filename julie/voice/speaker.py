@@ -34,11 +34,20 @@ class SixteenSpeaker:
             self._download_file(VOICES_URL, VOICES_PATH)
 
     def _download_file(self, url, dest):
-        r = requests.get(url, stream=True)
-        r.raise_for_status()
-        with open(dest, "wb") as f:
-            for chunk in r.iter_content(chunk_size=8192):
-                f.write(chunk)
+        temporary = dest + ".partial"
+        try:
+            with requests.get(url, stream=True, timeout=(15, 120)) as response:
+                response.raise_for_status()
+                with open(temporary, "wb") as output:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        output.write(chunk)
+                expected = response.headers.get("content-length")
+                if expected and os.path.getsize(temporary) != int(expected):
+                    raise IOError("Speech model download was incomplete")
+            os.replace(temporary, dest)
+        finally:
+            if os.path.exists(temporary):
+                os.remove(temporary)
 
     def _worker_loop(self):
         logger.info("Speaker queue worker started.")
@@ -98,6 +107,10 @@ def get_speaker() -> SixteenSpeaker:
 def speak(text: str):
     """Queue text to be spoken."""
     get_speaker().speak(text)
+
+def speaker_is_speaking() -> bool:
+    """Check playback state without loading the speech model."""
+    return _speaker_instance is not None and _speaker_instance.is_speaking
 
 def set_audio_callback(callback):
     """Set the callback for receiving WAV bytes."""

@@ -1,6 +1,6 @@
 import React, { useRef, useMemo, useState } from 'react';
 import { useFrame, extend } from '@react-three/fiber';
-import { shaderMaterial, OrbitControls, Environment } from '@react-three/drei';
+import { shaderMaterial, OrbitControls } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import * as THREE from 'three';
 
@@ -335,7 +335,6 @@ export default function GradientOrb({
       </mesh>
 
       {/* 3. SCENE LIGHTING & ENVIRONMENT */}
-      <Environment preset="studio" />
       <ambientLight intensity={0.2} />
       <directionalLight position={[2, 3, 2]} intensity={0.4} />
 
