@@ -404,7 +404,7 @@ export default function App() {
             const msg = JSON.parse(e.data)
             if (msg.type === 'STATE_CHANGE') {
               setState(msg.payload.state as AppState)
-            } else if (msg.type === 'USER_INPUT_TEXT_RESPONSE') {
+            } else if (msg.type === 'USER_INPUT_TEXT_RESPONSE' || msg.type === 'USER_INPUT_VOICE_RESPONSE') {
               if (msg.payload && msg.payload.needs_capture_selection) {
                 setSelectedWindow('')
                 setPendingCapture({
