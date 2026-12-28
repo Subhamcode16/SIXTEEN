@@ -108,7 +108,9 @@ GEMINI_API_KEY=your_key_here
 GEMMA_MODEL=gemma-4-26b-a4b-it
 ```
 
-Run `python -m julie.brain.model_client` from the repository root to test text and image API access with a generated colour square; it never captures your screen. Both checks must report `ok` before future screen integration. The hosted Gemma image endpoint has had failure reports. The API's free tier has quotas and requires a key.
+Run `python -m julie.brain.model_client` from the repository root to test text and image API access with a generated colour square; it never captures your screen. Both checks must report `ok` before using screen analysis. The hosted Gemma image endpoint has had failure reports. The API's free tier has quotas and requires a key.
+
+Screen questions in the desktop UI require selecting one visible app window and pressing **Share for this question**. Sixteen captures that window once, masks password controls reported by Windows UI Automation, and sends the reduced JPEG to hosted Gemma 4. There is no monitor capture fallback. Capture fails when the window changes, accessibility inspection fails, or the window cannot be captured privately. Avoid sharing windows containing other secrets, since custom controls may not identify them as password fields. Cancel closes the request without capturing. Free-tier API content may be used to improve Google's products. The autonomous browser loop remains disabled.
 
 ### 3. Set Up the Tauri/React Frontend
 Open a **new** terminal window and run:
