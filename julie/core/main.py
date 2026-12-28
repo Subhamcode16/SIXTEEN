@@ -3,6 +3,7 @@
 import json
 import uuid
 import asyncio
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -30,6 +31,8 @@ try:
     import core.whatsapp_gateway as whatsapp_gateway
     from core.state_manager import SystemMode, get_current_mode, set_mode
     from tools.dictation_tools import paste_text_to_cursor
+    from tools.window_capture import list_windows
+    from tools.screen_tools import CaptureGrant
 except ImportError:
     from julie.brain.model_client import answer_with_llm, classify_with_llm, parse_classifier_json, amplify_prompt
     from julie.brain.prompt_builder import build_prompt
@@ -47,6 +50,8 @@ except ImportError:
     import julie.core.whatsapp_gateway as whatsapp_gateway
     from julie.core.state_manager import SystemMode, get_current_mode, set_mode
     from julie.tools.dictation_tools import paste_text_to_cursor
+    from julie.tools.window_capture import list_windows
+    from julie.tools.screen_tools import CaptureGrant
 
 
 app = FastAPI(title="Julie Core", version="1.0.0")
@@ -68,8 +73,14 @@ db = None
 active_connections = []
 cursor_connections = []
 pending_actions = {}
+pending_captures = {}
 
 CONFIRMATION_TIMEOUT_SECONDS = 5
+CAPTURE_SELECTION_TIMEOUT_SECONDS = 60
+CAPTURE_UI_ORIGINS = frozenset({
+    "http://tauri.localhost", "tauri://localhost",
+    "http://localhost:1420", "http://127.0.0.1:1420",
+})
 
 
 async def broadcast_state(state: str) -> None:
@@ -308,7 +319,10 @@ async def websocket_endpoint(websocket: WebSocket):
                 if payload.get("source") == "voice":
                     await broadcast_state("THINKING")
                 
-                response = await handle_user_input(payload, msg_id)
+                response = await handle_user_input(
+                    payload, msg_id, connection_owner=id(websocket),
+                    capture_ui_trusted=websocket.headers.get("origin") in CAPTURE_UI_ORIGINS,
+                )
                 
                 is_dictate_mode = (get_current_mode() == SystemMode.DICTATE)
 
@@ -321,6 +335,11 @@ async def websocket_endpoint(websocket: WebSocket):
                     await broadcast_state("SPEAKING")
             elif msg_type == "CONFIRM_ACTION":
                 response = await handle_confirmation(payload)
+            elif msg_type == "CONFIRM_CAPTURE":
+                if websocket.headers.get("origin") not in CAPTURE_UI_ORIGINS:
+                    response = {"success": False, "error": "Capture approval requires the desktop UI"}
+                else:
+                    response = await handle_capture_confirmation(payload, connection_owner=id(websocket))
             elif msg_type in {"HEALTH_CHECK", "HEARTBEAT"}:
                 response = {"status": "ok"}
             else:
@@ -351,6 +370,31 @@ async def websocket_endpoint(websocket: WebSocket):
         logger.error(f"WebSocket error: {exc}")
         if websocket in active_connections:
             active_connections.remove(websocket)
+    finally:
+        for action_id, pending in list(pending_captures.items()):
+            if pending["owner"] == id(websocket):
+                pending_captures.pop(action_id, None)
+
+
+async def handle_capture_confirmation(payload: dict, *, connection_owner: int) -> dict:
+    """Approve one selected window for one screen question."""
+    action_id = payload.get("action_id")
+    pending = pending_captures.get(action_id)
+    if pending is None or pending["owner"] != connection_owner:
+        return {"success": False, "error": "Unknown capture request"}
+    pending_captures.pop(action_id, None)  # A decision consumes the request.
+    if payload.get("decision") != "confirm":
+        return {"success": True, "response": "Screen sharing cancelled"}
+    if time.monotonic() - pending["created_at"] > CAPTURE_SELECTION_TIMEOUT_SECONDS:
+        return {"success": False, "error": "Screen sharing request expired"}
+    selected = str(payload.get("window_id", ""))
+    binding = next((w for w in pending["windows"] if str(w.hwnd) == selected), None)
+    if binding is None:
+        return {"success": False, "error": "Choose one of the listed windows"}
+    grant = CaptureGrant(binding, time.monotonic())
+    result = await execute_with_verification(pending["classified"], db=db, capture_grant=grant)
+    return {"success": result.get("success", False), "response": format_execution_response(result),
+            "detail": result}
 
 
 async def handle_confirmation(payload: dict) -> dict:
@@ -384,7 +428,8 @@ async def handle_confirmation(payload: dict) -> dict:
     return {"success": exec_result.get("success", False), "response": response_text, "detail": exec_result}
 
 
-async def handle_user_input(payload: dict, msg_id: str) -> dict:
+async def handle_user_input(payload: dict, msg_id: str, connection_owner: int | None = None,
+                            capture_ui_trusted: bool = False) -> dict:
     """Handle user input from text or voice."""
     text = payload.get("text", "").strip()
     source = payload.get("source", "unknown")
@@ -479,6 +524,34 @@ async def handle_user_input(payload: dict, msg_id: str) -> dict:
 
     classified = await classify_user_input(text)
     logger.info(f"Intent: {classified.intent_type.value} (confidence: {classified.confidence:.2f})")
+
+    if classified.intent_type == IntentType.SCREEN_ACTION:
+        if connection_owner is None or not capture_ui_trusted:
+            return {"success": False, "error": "Screen sharing needs the desktop consent dialog"}
+        for old_id, old in list(pending_captures.items()):
+            if old["owner"] == connection_owner or time.monotonic() - old["created_at"] > CAPTURE_SELECTION_TIMEOUT_SECONDS:
+                pending_captures.pop(old_id, None)
+        try:
+            windows = await asyncio.to_thread(list_windows)
+        except (RuntimeError, OSError, ImportError) as exc:
+            return {"success": False, "error": f"Cannot list shareable windows: {exc}"}
+        if not windows:
+            return {"success": False, "error": "No shareable app window is available"}
+        action_id = str(uuid.uuid4())
+        pending_captures[action_id] = {
+            "owner": connection_owner,
+            "created_at": time.monotonic(),
+            "classified": classified,
+            "windows": windows,
+        }
+        return {
+            "success": True,
+            "needs_capture_selection": True,
+            "action_id": action_id,
+            "response": "Choose one app window to share with hosted Gemma 4 for this question. "
+                        "Free-tier content may be used to improve Google's products.",
+            "windows": [w.display() for w in windows],
+        }
 
     try:
         await save_conversation_turn(
