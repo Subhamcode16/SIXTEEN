@@ -10,7 +10,8 @@ except ImportError:
     from julie.core.router import ClassifiedIntent
     from julie.core.tool_executor import execute_intent
 
-async def execute_with_verification(intent: ClassifiedIntent, db=None, *, confirmed: bool = False) -> Dict[str, Any]:
+async def execute_with_verification(intent: ClassifiedIntent, db=None, *, confirmed: bool = False,
+                                    capture_grant=None) -> Dict[str, Any]:
     """Execute an intent; visual verification awaits capture consent support."""
     logger.info(f"Agent Core: Planning execution for {intent.intent_type.value}")
     
@@ -19,7 +20,8 @@ async def execute_with_verification(intent: ClassifiedIntent, db=None, *, confir
     
     # 2. Execute
     logger.info("Agent Core: Executing...")
-    execution_result = await execute_intent(intent, db=db, confirmed=confirmed)
+    execution_result = await execute_intent(intent, db=db, confirmed=confirmed,
+                                            capture_grant=capture_grant)
     
     if not execution_result.get("success"):
         return execution_result
