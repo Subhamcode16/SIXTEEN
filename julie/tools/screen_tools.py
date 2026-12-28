@@ -1,4 +1,4 @@
-"""Screen vision tools for Julie using MSS and Groq Vision."""
+"""Screen capture helpers; hosted screen analysis is disabled."""
 
 import io
 import base64
@@ -7,10 +7,6 @@ from PIL import Image
 from loguru import logger
 from typing import Optional, Dict, Any
 
-try:
-    from brain.groq_client import answer_with_vision
-except ImportError:
-    from julie.brain.groq_client import answer_with_vision
 from PIL import ImageDraw
 import hashlib
 import time
@@ -44,36 +40,8 @@ def capture_screen_base64(draw_cursor: bool = False, cx: int = 0, cy: int = 0) -
 
 
 async def analyze_screen(prompt: str, draw_cursor: bool = False, cx: int = 0, cy: int = 0) -> Dict[str, Any]:
-    """Capture screen and ask Groq Vision a question about it, with caching."""
-    try:
-        b64_image = capture_screen_base64(draw_cursor, cx, cy)
-        
-        # Cache key based on image hash and prompt
-        img_hash = hashlib.md5(b64_image.encode()).hexdigest()
-        cache_key = f"{img_hash}_{prompt}"
-        
-        now = time.time()
-        if cache_key in _vision_cache:
-            entry = _vision_cache[cache_key]
-            if now - entry["time"] < CACHE_TTL:
-                logger.debug("Vision cache hit!")
-                return entry["result"]
-                
-        result = await answer_with_vision(prompt, b64_image)
-        
-        final_result = {
-            "success": result.success,
-            "answer": result.content,
-            "error": result.error
-        }
-        
-        if result.success:
-            _vision_cache[cache_key] = {"time": now, "result": final_result}
-            
-        return final_result
-    except Exception as e:
-        logger.error(f"Screen analysis error: {e}")
-        return {"success": False, "error": str(e)}
+    """Refuse screen egress until capture scope and consent are implemented."""
+    return {"success": False, "error": "Screen analysis is disabled pending capture consent."}
 
 async def analyze_cursor_context(prompt: str) -> Dict[str, Any]:
     """Capture screen with a red dot at the cursor and analyze it."""
