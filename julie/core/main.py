@@ -14,7 +14,7 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
 try:
-    from brain.groq_client import answer_with_llm, classify_with_llm, parse_classifier_json, amplify_prompt
+    from brain.model_client import answer_with_llm, classify_with_llm, parse_classifier_json, amplify_prompt
     from brain.prompt_builder import build_prompt
     from core.config import get_config
     from core.database import close_db, init_db
@@ -31,7 +31,7 @@ try:
     from core.state_manager import SystemMode, get_current_mode, set_mode
     from tools.dictation_tools import paste_text_to_cursor
 except ImportError:
-    from julie.brain.groq_client import answer_with_llm, classify_with_llm, parse_classifier_json, amplify_prompt
+    from julie.brain.model_client import answer_with_llm, classify_with_llm, parse_classifier_json, amplify_prompt
     from julie.brain.prompt_builder import build_prompt
     from julie.core.config import get_config
     from julie.core.database import close_db, init_db
