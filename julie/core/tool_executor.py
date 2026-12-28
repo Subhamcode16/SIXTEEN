@@ -180,15 +180,6 @@ async def execute_intent(intent: ClassifiedIntent, db: Any = None, confirmed: bo
             "detail": result,
         }
 
-    if intent.intent_type == IntentType.INFORMATION:
-        action = intent.params.get("action")
-        if action == "token_summary":
-            if db:
-                summary = await get_token_summary(db)
-                msg = f"Token Usage Summary:\nTotal Tokens: {summary['total']}\nPrompt: {summary['prompt']}\nCompletion: {summary['completion']}"
-                return {"success": True, "tool": "token_summary", "detail": msg}
-            return {"success": False, "error": "Database not available"}
-
     if intent.intent_type == IntentType.MEMORY:
         if db is None:
             return {

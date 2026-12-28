@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useRef, useMemo, Component, ErrorInfo } from 'react'
+import React, { useEffect, useState, useRef, useMemo, Component } from 'react'
+import type { ErrorInfo } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
@@ -308,9 +309,9 @@ function ParticleSphere({ state }: { state: AppState }) {
   return (
     <points ref={pointsRef}>
       <bufferGeometry>
-        <bufferAttribute attach="attributes-position" count={positions.length / 3} array={positions} itemSize={3} />
-        <bufferAttribute attach="attributes-size" count={sizes.length} array={sizes} itemSize={1} />
-        <bufferAttribute attach="attributes-alphaOffset" count={alphas.length} array={alphas} itemSize={1} />
+        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
+        <bufferAttribute attach="attributes-size" args={[sizes, 1]} />
+        <bufferAttribute attach="attributes-alphaOffset" args={[alphas, 1]} />
       </bufferGeometry>
       <shaderMaterial
         ref={materialRef}
@@ -341,7 +342,7 @@ export default function App() {
   const wsRef = useRef<WebSocket | null>(null)
   const recognitionRef = useRef<any>(null)
   
-  const inactivityTimerRef = useRef<NodeJS.Timeout | null>(null)
+  const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     if (state !== 'SLEEPING') {
@@ -393,7 +394,7 @@ export default function App() {
 
     // WebSocket Setup
     const connect = () => {
-      const ws = new WebSocket('ws://127.0.0.1:8765/ws')
+      const ws = new WebSocket('ws://127.0.0.1:8766/ws')
       ws.binaryType = 'arraybuffer'
       wsRef.current = ws
       
@@ -581,7 +582,8 @@ export default function App() {
           <div role="dialog" aria-label="Share one window with Gemma" style={{
             position: 'absolute', top: '5px', left: '5px', right: '5px',
             background: 'rgba(0,0,0,0.94)', color: 'white', padding: '10px', borderRadius: '8px',
-            zIndex: 20, display: 'flex', flexDirection: 'column', gap: '8px'
+            zIndex: 20, display: 'flex', flexDirection: 'column', gap: '8px',
+            maxHeight: '240px', overflowY: 'auto'
           }}>
             <p style={{ margin: 0, fontSize: '12px' }}>{pendingCapture.text}</p>
             <select aria-label="Window to share" value={selectedWindow}

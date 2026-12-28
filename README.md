@@ -126,7 +126,7 @@ To run Sixteen, you need to start both the Python backend and the Tauri frontend
 ```bash
 # From the root directory
 call .venv311\Scripts\activate
-uvicorn julie.core.main:app --host 127.0.0.1 --port 8765
+uvicorn julie.core.main:app --host 127.0.0.1 --port 8766
 ```
 
 **Terminal 2 (Frontend):**

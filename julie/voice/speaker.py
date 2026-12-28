@@ -86,11 +86,13 @@ class SixteenSpeaker:
 
 # Singleton instance
 _speaker_instance = None
+_audio_callback = None
 
 def get_speaker() -> SixteenSpeaker:
     global _speaker_instance
     if _speaker_instance is None:
         _speaker_instance = SixteenSpeaker()
+        _speaker_instance.audio_callback = _audio_callback
     return _speaker_instance
 
 def speak(text: str):
@@ -99,7 +101,10 @@ def speak(text: str):
 
 def set_audio_callback(callback):
     """Set the callback for receiving WAV bytes."""
-    get_speaker().audio_callback = callback
+    global _audio_callback
+    _audio_callback = callback
+    if _speaker_instance is not None:
+        _speaker_instance.audio_callback = callback
 
 if __name__ == "__main__":
     # This works if __main__ execution is supported, though usually it's imported

@@ -326,13 +326,11 @@ async def websocket_endpoint(websocket: WebSocket):
                 
                 is_dictate_mode = (get_current_mode() == SystemMode.DICTATE)
 
-                if payload.get("source") == "voice" and response.get("response") and not is_dictate_mode:
-                    import julie.voice.speaker as speaker
-                    speaker.speak(response["response"])
-                    
-                # After response is ready, broadcast SPEAKING then back to IDLE
-                if not is_dictate_mode:
-                    await broadcast_state("SPEAKING")
+                should_speak = (
+                    payload.get("source") == "voice" and response.get("response")
+                    and not is_dictate_mode and not response.get("needs_capture_selection")
+                    and not response.get("needs_confirmation")
+                )
             elif msg_type == "CONFIRM_ACTION":
                 response = await handle_confirmation(payload)
             elif msg_type == "CONFIRM_CAPTURE":
@@ -353,15 +351,13 @@ async def websocket_endpoint(websocket: WebSocket):
                     "payload": response,
                 }
             )
-            # Add a realistic visual delay for the "SPEAKING" animation to play properly
             if msg_type in {"USER_INPUT_TEXT", "USER_INPUT_VOICE"}:
-                if not is_dictate_mode:
+                if should_speak:
+                    import julie.voice.speaker as speaker
+                    await broadcast_state("SPEAKING")
+                    await asyncio.to_thread(speaker.speak, response["response"])
                     await asyncio.sleep(3)
-                    # Return to IDLE after reply is dispatched and animation plays
-                    await broadcast_state("IDLE")
-                else:
-                    # Return to IDLE immediately so voice can keep dictating
-                    await broadcast_state("IDLE")
+                await broadcast_state("IDLE")
 
     except WebSocketDisconnect:
         active_connections.remove(websocket)
